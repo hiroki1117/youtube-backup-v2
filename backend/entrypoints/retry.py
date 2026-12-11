@@ -14,4 +14,10 @@ def handler(event, context):
     )
     if mode == "plan":
         return recovery.plan(data)
+    if mode == "retry_all":
+        return recovery.retry_all(
+            should_stop=lambda: (
+                context is not None and context.get_remaining_time_in_millis() < 30_000
+            )
+        )
     return recovery.apply(data)

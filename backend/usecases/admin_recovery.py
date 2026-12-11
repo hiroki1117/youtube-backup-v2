@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+from collections import Counter
 from itertools import islice
 from urllib.parse import urlparse
 
@@ -34,6 +35,12 @@ def parse_request(event):
             raise ValueError("Expected 1 to 100 distinct video IDs, or omit video_ids")
         return mode, ids
     if (
+        mode == "retry_all"
+        and event.keys() == {"mode", "legacy_writers_paused"}
+        and event["legacy_writers_paused"] is True
+    ):
+        return mode, None
+    if (
         mode == "apply"
         and event.keys() == {"mode", "selected", "legacy_writers_paused"}
         and event["legacy_writers_paused"] is True
@@ -51,9 +58,7 @@ def parse_request(event):
             )
         ):
             return mode, selected
-    raise ValueError(
-        "Expected {}, plan, or apply with reviewed tokens and legacy_writers_paused=true"
-    )
+    raise ValueError("Expected {}, plan, or retry_all/apply with legacy_writers_paused=true")
 
 
 def snapshot_token(video):
@@ -157,3 +162,46 @@ class AdminRecovery:
                         state = error.code
             items.append({"video_id": video_id, "state": state})
         return {"mode": "apply", "items": items}
+
+    def retry_all(self, *, should_stop=lambda: False):
+        """Make a single pass over the backlog without requiring preview tokens."""
+        active = self.jobs.active_downloads()
+        started = checked = 0
+        reasons: Counter[str] = Counter()
+        stopped = None
+        for candidate in self.videos.iterate("init"):
+            video_id = candidate["video_id"]
+            if should_stop():
+                stopped = {"reason": "lambda_time_budget", "video_id": video_id}
+                break
+            checked += 1
+            video = self.videos.get(video_id)
+            state = self.classify(video, active)
+            if state not in {"ready", "use_normal_retry"}:
+                reasons[state] += 1
+                continue
+            try:
+                self.submit(video)
+            except DomainError as error:
+                if error.status == 503:
+                    # SubmitJob may have succeeded. Never retry the ambiguous submission.
+                    reasons[error.code] += 1
+                    stopped = {"reason": error.code, "video_id": video_id}
+                    break
+                if error.status != 409:
+                    raise
+                reasons[error.code] += 1
+            else:
+                started += 1
+                # Also suppress aliases/duplicates encountered later in this invocation.
+                active.urls.add(video["video_url"])
+                active.filenames.add(video_id)
+        return {
+            "mode": "retry_all",
+            "all_checked": stopped is None,
+            "checked": checked,
+            "started": started,
+            "skipped": sum(reasons.values()),
+            "skip_reasons": dict(reasons),
+            "stopped": stopped,
+        }

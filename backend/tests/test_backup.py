@@ -2,7 +2,9 @@ from unittest.mock import Mock
 
 import pytest
 
+from entrypoints import retry
 from entrypoints.scrapbox_scan import scan_scrapbox
+from repositories.videos import VideoRepository
 from usecases.models import DomainError
 
 URL = "https://www.youtube.com/watch?v=abcdefghijk"
@@ -72,7 +74,12 @@ def test_unknown_submission_never_retries_automatically(service):
     with pytest.raises(DomainError, match="submission_needs_reconciliation"):
         service.start("abcdefghijk")
     assert service.jobs.submit.call_count == 1
-    assert service.retry_failed() == {"started": 0, "skipped": 1}
+    assert service.retry_failed() == {
+        "started": 0,
+        "skipped": 1,
+        "skip_reasons": {"submission_needs_reconciliation": 1},
+        "limit_reached": False,
+    }
 
 
 def test_job_attachment_failure_does_not_resubmit(service):
@@ -110,10 +117,20 @@ def test_legacy_records_untouched_and_retry_only_failed_jobs(service):
     assert service.backup("legacy-video").state == "legacy_untracked"
     with pytest.raises(DomainError, match="legacy_job_untracked"):
         service.start("legacy-video")
-    assert service.retry_failed() == {"started": 0, "skipped": 2}
+    assert service.retry_failed() == {
+        "started": 0,
+        "skipped": 2,
+        "skip_reasons": {"submitted": 1, "legacy_job_untracked": 1},
+        "limit_reached": False,
+    }
     assert service.videos.items["legacy-video"] == legacy
     service.jobs.items[tracked["batch_job_id"]]["status"] = "FAILED"
-    assert service.retry_failed() == {"started": 1, "skipped": 1}
+    assert service.retry_failed() == {
+        "started": 1,
+        "skipped": 1,
+        "skip_reasons": {"legacy_job_untracked": 1},
+        "limit_reached": False,
+    }
     # An untracked legacy record that never produced an object can be dismissed.
     service.cancel("legacy-video")
     assert service.videos.get("legacy-video") is None
@@ -206,7 +223,12 @@ def test_cancel_stops_active_job_and_scheduled_retry_cannot_restart_it(service):
     service.cancel("abcdefghijk")
     service.jobs.terminate.assert_called_once_with(job_id, "Cancelled by the user")
     assert service.videos.get("abcdefghijk") is None
-    assert service.retry_failed() == {"started": 0, "skipped": 0}
+    assert service.retry_failed() == {
+        "started": 0,
+        "skipped": 0,
+        "skip_reasons": {},
+        "limit_reached": False,
+    }
     assert service.jobs.submissions == 1
     # The same URL can be registered again afterwards.
     assert service.register(URL)[1] is True
@@ -312,3 +334,115 @@ def test_tiktok_share_link_registers_the_video_once(service):
     registration, started = service.register(video_url)
     assert not started and registration.already_registered
     assert service.jobs.submissions == 1
+
+
+def test_retry_reaches_failed_jobs_after_more_than_100_blocked_videos(service):
+    def add_video(video_id):
+        url = f"https://www.youtube.com/watch?v={video_id}"
+        video = service.videos.make_video(url, int(service.clock()))
+        service.videos.insert(video)
+
+    for index in range(105):
+        add_video(f"{index:011}")
+    service.register(URL)
+    previous = service.video("abcdefghijk")
+    service.jobs.items[previous["batch_job_id"]]["status"] = "FAILED"
+
+    assert service.retry_failed() == {
+        "started": 1,
+        "skipped": 105,
+        "skip_reasons": {"legacy_job_untracked": 105},
+        "limit_reached": False,
+    }
+    assert service.backup("abcdefghijk").batch_job_id != previous["batch_job_id"]
+
+
+def test_retry_submission_limit_and_continuation_on_next_run(service):
+    for video_id in ("abcdefghijk", "12345678901"):
+        service.register(f"https://www.youtube.com/watch?v={video_id}")
+        job = service.video(video_id)["batch_job_id"]
+        service.jobs.items[job]["status"] = "FAILED"
+
+    assert service.retry_failed(limit=1) == {
+        "started": 1,
+        "skipped": 0,
+        "skip_reasons": {},
+        "limit_reached": True,
+    }
+    assert service.retry_failed(limit=1) == {
+        "started": 1,
+        "skipped": 1,
+        "skip_reasons": {"submitted": 1},
+        "limit_reached": False,
+    }
+
+
+@pytest.mark.parametrize("reason", ["missing", "running", "wrong_target", "stored", "ok"])
+def test_recover_legacy_requires_matching_failed_job_and_no_object(service, reason):
+    video = service.videos.make_video(URL, int(service.clock()))
+    assert service.videos.insert(video)
+    path, filename = video["s3fullpath"].rsplit("/", 1)
+    old_id = "00000000-0000-0000-0000-000000000001"
+    if reason != "missing":
+        service.jobs.items[old_id] = {
+            "status": "RUNNING" if reason == "running" else "FAILED",
+            "container": {
+                "environment": [
+                    {"name": "URL", "value": URL},
+                    {"name": "S3PATH", "value": path + "/"},
+                    {
+                        "name": "FILENAME",
+                        "value": "other" if reason == "wrong_target" else filename,
+                    },
+                ]
+            },
+        }
+    service.videos.has_object = Mock(return_value=reason == "stored")
+
+    if reason != "ok":
+        errors = {
+            "missing": "legacy_job_not_confirmed_failed",
+            "running": "legacy_job_not_confirmed_failed",
+            "wrong_target": "legacy_job_does_not_match",
+            "stored": "backup_object_already_exists",
+        }
+        with pytest.raises(DomainError, match=errors[reason]):
+            service.recover_legacy(video["video_id"], old_id)
+        assert service.video(video["video_id"]) == video
+        assert service.jobs.submissions == 0
+    else:
+        result, started = service.recover_legacy(video["video_id"], old_id)
+        assert started and result.batch_job_id != old_id
+        current = service.video(video["video_id"])
+        assert "/attempts/" in current["s3fullpath"]
+        assert current["video_id"] == video["video_id"]
+        assert current["title"] == video["title"]
+        with pytest.raises(DomainError, match="not_an_untracked_legacy_backup"):
+            service.recover_legacy(video["video_id"], old_id)
+        assert service.jobs.submissions == 1
+
+
+def test_retry_lambda_follows_dynamodb_cursor(service, monkeypatch):
+    old = service.videos.make_video("https://youtu.be/12345678901", int(service.clock()))
+    service.videos.insert(old)
+    service.register(URL)
+    failed = service.video("abcdefghijk")
+    service.jobs.items[failed["batch_job_id"]]["status"] = "FAILED"
+
+    cursor = {"video_id": old["video_id"], "backupdate": old["backupdate"], "upload_status": "init"}
+    repository = VideoRepository(session=Mock())
+    repository.table = Mock()
+    repository.table.query.side_effect = [
+        {"Items": [{"video_id": old["video_id"]}], "LastEvaluatedKey": cursor},
+        {"Items": [{"video_id": failed["video_id"]}]},
+    ]
+    service.videos.iterate = repository.iterate
+    monkeypatch.setattr(retry, "get_service", lambda: service)
+
+    assert retry.handler({}, None) == {
+        "started": 1,
+        "skipped": 1,
+        "skip_reasons": {"legacy_job_untracked": 1},
+        "limit_reached": False,
+    }
+    assert repository.table.query.call_args_list[1].kwargs["ExclusiveStartKey"] == cursor

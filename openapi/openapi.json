@@ -748,6 +748,25 @@
               "pattern": "^[A-Za-z0-9_-]+$",
               "title": "Video Id"
             }
+          },
+          {
+            "name": "legacy_failed_job_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Legacy only. Verify no parallel legacy job is active.",
+              "title": "Legacy Failed Job Id"
+            },
+            "description": "Legacy only. Verify no parallel legacy job is active."
           }
         ],
         "responses": {

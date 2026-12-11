@@ -1,4 +1,5 @@
 import time
+from collections import Counter
 from datetime import UTC, datetime
 from urllib.parse import unquote_plus, urlparse
 from uuid import uuid4
@@ -92,6 +93,36 @@ class BackupService:
                     return self.backup(video_id), False
                 raise DomainError(409, "submission_needs_reconciliation")
             raise DomainError(409, "legacy_job_untracked")
+        return self._submit_attempt(video)
+
+    def recover_legacy(self, video_id: str, failed_job_id: str) -> tuple[Backup, bool]:
+        """Replay a known failed legacy job without deleting the existing record."""
+        video = self.video(video_id)
+        if video["upload_status"] == "complete":
+            return self.backup(video_id), False
+        if any(key in video for key in ("batch_job_id", "backup_attempt_id", "backup_state")):
+            raise DomainError(409, "not_an_untracked_legacy_backup")
+
+        job = self.jobs.get(failed_job_id)
+        if not job or job["status"] != "FAILED":
+            raise DomainError(409, "legacy_job_not_confirmed_failed")
+        path, filename = video["s3fullpath"].rsplit("/", 1)
+        env = {
+            entry["name"]: entry["value"]
+            for entry in job.get("container", {}).get("environment", [])
+        }
+        if (env.get("URL"), env.get("S3PATH"), env.get("FILENAME")) != (
+            video["video_url"],
+            path + "/",
+            filename,
+        ):
+            raise DomainError(409, "legacy_job_does_not_match")
+        if self.videos.has_object(video):
+            raise DomainError(409, "backup_object_already_exists")
+        return self._submit_attempt(video)
+
+    def _submit_attempt(self, video: dict) -> tuple[Backup, bool]:
+        video_id = video["video_id"]
         attempt = uuid4().hex  # Internal attempt only: existing video IDs are preserved.
         path = urlparse(video["s3fullpath"])
         filename = "ABCXYZ" + video_id if video_id.startswith("-") else video_id
@@ -201,19 +232,28 @@ class BackupService:
                     self.on_complete(video_id)
         return {"updated": updated, "received": len(event.get("Records", []))}
 
-    def retry_failed(self) -> dict:
-        started = skipped = 0
-        # Bounded work: legacy init-only items must be reconciled, not assumed failed.
-        for video in self.videos.list("init", 100):
-            if not video.get("batch_job_id") or video.get("deletion_token"):
-                skipped += 1
-                continue
+    def retry_failed(self, *, limit: int = 100) -> dict:
+        started = 0
+        reasons: Counter[str] = Counter()
+        limit_reached = False
+        # Cap submissions, not candidates: blocked newer rows must not hide older failures.
+        for candidate in self.videos.iterate("init"):
+            if started >= limit:
+                limit_reached = True
+                break
             try:
-                _, created = self.start(video["video_id"])
-                started += int(created)
-                skipped += int(not created)
+                result, created = self.start(candidate["video_id"])
+                if created:
+                    started += 1
+                else:
+                    reasons[result.state] += 1
             except DomainError as error:
                 if error.status == 503:
                     raise
-                skipped += 1
-        return {"started": started, "skipped": skipped}
+                reasons[error.code] += 1
+        return {
+            "started": started,
+            "skipped": sum(reasons.values()),
+            "skip_reasons": dict(reasons),
+            "limit_reached": limit_reached,
+        }

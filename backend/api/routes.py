@@ -86,8 +86,22 @@ def get_backup(video_id: VideoId, service: Service):
 @backup_router.post(
     "/videos/{video_id}/backup", response_model=Backup, responses={202: {"model": Backup}}
 )
-def start_backup(video_id: VideoId, response: Response, service: Service):
-    result, started = service.start(video_id)
+def start_backup(
+    video_id: VideoId,
+    response: Response,
+    service: Service,
+    legacy_failed_job_id: Annotated[
+        str | None,
+        Query(
+            pattern=r"^[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$",
+            description="Legacy only. Verify no parallel legacy job is active.",
+        ),
+    ] = None,
+):
+    if legacy_failed_job_id is None:
+        result, started = service.start(video_id)
+    else:
+        result, started = service.recover_legacy(video_id, legacy_failed_job_id)
     response.status_code = 202 if started else 200
     return result
 

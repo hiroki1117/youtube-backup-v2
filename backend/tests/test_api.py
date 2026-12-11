@@ -192,3 +192,26 @@ def test_playlists_are_served_by_the_video_lambda():
     # The video Lambda already holds the YouTube API key; the gateway routes playlists to it.
     assert {"/videos", "/youtube/playlist"} <= video_handler.app.openapi()["paths"].keys()
     assert "/youtube/playlist" not in backup_handler.app.openapi()["paths"]
+
+
+def test_legacy_retry_http_requires_explicit_matching_job(client, service):
+    video = service.videos.make_video(URL, int(service.clock()))
+    assert service.videos.insert(video)
+    path, filename = video["s3fullpath"].rsplit("/", 1)
+    job_id = "00000000-0000-0000-0000-000000000001"
+    service.jobs.items[job_id] = {
+        "status": "FAILED",
+        "container": {
+            "environment": [
+                {"name": "URL", "value": URL},
+                {"name": "S3PATH", "value": path + "/"},
+                {"name": "FILENAME", "value": filename},
+            ],
+        },
+    }
+    endpoint = f"/videos/{video['video_id']}/backup"
+    assert client.post(endpoint).status_code == 409
+    assert client.post(endpoint, params={"legacy_failed_job_id": "bad"}).status_code == 422
+    response = client.post(endpoint, params={"legacy_failed_job_id": job_id})
+    assert response.status_code == 202
+    assert response.json()["batch_job_id"] != job_id

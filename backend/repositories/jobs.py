@@ -1,9 +1,18 @@
 import os
+from dataclasses import dataclass, field
 from functools import cached_property
+from itertools import batched
 from urllib.parse import urlparse
 
 import boto3
 from botocore.config import Config
+
+
+@dataclass
+class ActiveDownloads:
+    job_ids: set[str] = field(default_factory=set)
+    urls: set[str] = field(default_factory=set)
+    filenames: set[str] = field(default_factory=set)
 
 
 class JobRepository:
@@ -55,3 +64,33 @@ class JobRepository:
     def get(self, job_id: str) -> dict | None:
         jobs = self.batch.describe_jobs(jobs=[job_id])["jobs"]
         return jobs[0] if jobs else None
+
+    def active_downloads(self) -> ActiveDownloads:
+        # Both queues must be configured; missing permissions or incomplete evidence aborts.
+        queues = {os.environ["JOB_QUEUE_NAME"], os.environ["RECOVERY_LEGACY_QUEUE"]}
+        active_ids = set()
+        states = ("SUBMITTED", "PENDING", "RUNNABLE", "STARTING", "RUNNING")
+        for queue in sorted(queues):
+            for status in states:
+                for page in self.batch.get_paginator("list_jobs").paginate(
+                    jobQueue=queue, jobStatus=status
+                ):
+                    active_ids.update(job["jobId"] for job in page["jobSummaryList"])
+        active = ActiveDownloads()
+        for ids in batched(sorted(active_ids), 100, strict=False):
+            jobs = self.batch.describe_jobs(jobs=list(ids))["jobs"]
+            if {job["jobId"] for job in jobs} != set(ids):
+                raise RuntimeError("Active Batch inventory changed; run a new recovery plan")
+            for job in jobs:
+                if job["status"] in ("SUCCEEDED", "FAILED"):
+                    continue
+                env = {
+                    entry["name"]: entry["value"]
+                    for entry in job.get("container", {}).get("environment", [])
+                }
+                if not env.get("URL") or not env.get("FILENAME"):
+                    raise RuntimeError("An active download could not be identified")
+                active.job_ids.add(job["jobId"])
+                active.urls.add(env["URL"])
+                active.filenames.add(env["FILENAME"])
+        return active

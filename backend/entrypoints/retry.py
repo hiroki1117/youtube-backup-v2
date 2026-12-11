@@ -1,5 +1,17 @@
+import os
+
+from usecases.admin_recovery import AdminRecovery, parse_request
 from wiring import get_service
 
 
 def handler(event, context):
-    return get_service().retry_failed()
+    mode, data = parse_request(event)
+    service = get_service()
+    if mode == "retry":
+        return service.retry_failed()
+    recovery = AdminRecovery(
+        service.videos, service.jobs, service._submit_attempt, os.environ["BACKUP_BACKET"]
+    )
+    if mode == "plan":
+        return recovery.plan(data)
+    return recovery.apply(data)

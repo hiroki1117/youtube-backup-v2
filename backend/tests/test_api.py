@@ -10,10 +10,12 @@ from api.app import app, create_app
 from api.dependencies import get_service
 from api.factory import build_app
 from api.routes import backup_router, comment_router, search_router, video_router
+from api.share_settings import get_share_repository
 from build_lambda import HANDLERS
 from entrypoints.backup import handler as backup_handler
 from entrypoints.comments import handler as comments_handler
 from entrypoints.video import handler as video_handler
+from repositories.memory import MemoryVideoShares
 
 URL = "https://www.youtube.com/watch?v=abcdefghijk"
 
@@ -221,7 +223,9 @@ def test_lambda_share_issue_requires_gateway_claims_but_redemption_does_not(
     service, monkeypatch, caplog
 ):
     monkeypatch.setenv("BACKEND_LOCAL_TOKEN", "local-auth-must-not-authorize-lambda")
-    monkeypatch.setenv("VIDEO_SHARE_SIGNING_KEY", "unit-test-" + "k" * 32)
+    monkeypatch.setenv("VIDEO_SHARE_TABLE_NAME", "TestShares")
+    store = MemoryVideoShares()
+    monkeypatch.setitem(video_handler.app.dependency_overrides, get_share_repository, lambda: store)
     service.register(URL)
     service.videos.items["abcdefghijk"]["upload_status"] = "complete"
 
@@ -239,7 +243,13 @@ def test_lambda_share_issue_requires_gateway_claims_but_redemption_does_not(
     assert post(path, {})["statusCode"] == 401
     result = post(path, {}, {"sub": "verified"})
     assert result["statusCode"] == 201
-    token = json.loads(result["body"])["token"]
+    link = json.loads(result["body"])
+    token = link["token"]
+    delete_path = f"{path}/{link['share_id']}"
+    forbidden = gateway_event(delete_path, {"sub": "other"})
+    forbidden["routeKey"] = "DELETE /videos/{video_id}/shares/{share_id}"
+    forbidden["requestContext"]["http"]["method"] = "DELETE"
+    assert video_handler(forbidden, None)["statusCode"] == 404
     with caplog.at_level("INFO", logger="mangum.http"):
         event = gateway_event(f"/share/{token}", None)
         event["routeKey"] = "GET /share/{token}"

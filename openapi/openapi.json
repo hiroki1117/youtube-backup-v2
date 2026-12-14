@@ -259,7 +259,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Video"
+                  "$ref": "#/components/schemas/VideoDetail"
                 }
               }
             }
@@ -367,7 +367,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Video"
+                  "$ref": "#/components/schemas/VideoDetail"
                 }
               }
             }
@@ -1606,6 +1606,110 @@
         }
       }
     },
+    "/videos/{video_id}/shares/{share_id}": {
+      "delete": {
+        "tags": [
+          "video sharing"
+        ],
+        "summary": "Revoke Share",
+        "description": "Revoke a link issued by this account, without changing the backup.",
+        "operationId": "revoke_share_videos__video_id__shares__share_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Video Id"
+            }
+          },
+          {
+            "name": "share_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Share Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/share/{token}": {
       "get": {
         "tags": [
@@ -1857,6 +1961,10 @@
             "type": "string",
             "title": "Token"
           },
+          "share_id": {
+            "type": "string",
+            "title": "Share Id"
+          },
           "expires_at": {
             "type": "string",
             "format": "date-time",
@@ -1866,6 +1974,7 @@
         "type": "object",
         "required": [
           "token",
+          "share_id",
           "expires_at"
         ],
         "title": "ShareLink"
@@ -2002,6 +2111,70 @@
           "upload_status"
         ],
         "title": "Video"
+      },
+      "VideoDetail": {
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "title": "Video Id"
+          },
+          "video_url": {
+            "type": "string",
+            "title": "Video Url"
+          },
+          "platform": {
+            "type": "string",
+            "title": "Platform"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "backupdate": {
+            "type": "string",
+            "title": "Backupdate"
+          },
+          "s3fullpath": {
+            "type": "string",
+            "title": "S3Fullpath"
+          },
+          "upload_status": {
+            "type": "string",
+            "enum": [
+              "init",
+              "complete"
+            ],
+            "title": "Upload Status"
+          },
+          "request_timestamp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Timestamp"
+          },
+          "sharing_available": {
+            "type": "boolean",
+            "title": "Sharing Available"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "video_id",
+          "video_url",
+          "platform",
+          "title",
+          "backupdate",
+          "s3fullpath",
+          "upload_status",
+          "sharing_available"
+        ],
+        "title": "VideoDetail"
       },
       "VideoSearchResults": {
         "properties": {

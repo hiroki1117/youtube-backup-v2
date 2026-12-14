@@ -9,6 +9,7 @@ from api.dependencies import (
     get_search_service,
     get_service,
 )
+from api.share_settings import share_table_name
 from usecases.backup import BackupService
 from usecases.comments import CommentService
 from usecases.models import (
@@ -20,6 +21,7 @@ from usecases.models import (
     Registration,
     UpdateVideo,
     Video,
+    VideoDetail,
     VideoSearchResults,
     YoutubeCommentPage,
     YoutubePlaylist,
@@ -57,14 +59,21 @@ def register_video(body: RegisterVideo, response: Response, service: Service):
     return result
 
 
-@video_router.get("/videos/{video_id}", response_model=Video)
+def video_detail(video: dict) -> dict:
+    return {
+        **video,
+        "sharing_available": bool(share_table_name()) and video["upload_status"] == "complete",
+    }
+
+
+@video_router.get("/videos/{video_id}", response_model=VideoDetail)
 def get_video(video_id: VideoId, service: Service):
-    return service.video(video_id)
+    return video_detail(service.video(video_id))
 
 
-@video_router.patch("/videos/{video_id}", response_model=Video)
+@video_router.patch("/videos/{video_id}", response_model=VideoDetail)
 def update_video(video_id: VideoId, body: UpdateVideo, service: Service):
-    return service.update_title(video_id, body.title)
+    return video_detail(service.update_title(video_id, body.title))
 
 
 @video_router.delete("/videos/{video_id}", status_code=204)

@@ -2,12 +2,14 @@ import logging
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Path, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict
 
+from api.dependencies import require_auth
 from api.routes import Service, VideoId, errors
-from api.share_settings import video_share_signing_key
+from api.share_settings import get_share_repository
+from repositories.video_shares import DynamoVideoShares
 from usecases.models import DomainError
 from usecases.shares import VideoShares
 
@@ -19,11 +21,17 @@ class ShareRequest(BaseModel):
 
 class ShareLink(BaseModel):
     token: str
+    share_id: str
     expires_at: datetime
 
 
-def get_video_shares(service: Service) -> VideoShares:
-    return VideoShares(service, video_share_signing_key())
+ShareStore = Annotated[DynamoVideoShares | None, Depends(get_share_repository)]
+ShareIssuer = Annotated[str, Depends(require_auth)]
+ShareId = Annotated[str, Path(pattern=r"^[a-f0-9]{64}$")]
+
+
+def get_video_shares(service: Service, store: ShareStore) -> VideoShares:
+    return VideoShares(service, store)
 
 
 Shares = Annotated[VideoShares, Depends(get_video_shares)]
@@ -34,11 +42,21 @@ SHARE_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 
 
 @share_admin_router.post("/videos/{video_id}/shares", response_model=ShareLink, status_code=201)
-def issue_share(video_id: VideoId, body: ShareRequest, response: Response, shares: Shares):
+def issue_share(
+    video_id: VideoId, body: ShareRequest, response: Response, shares: Shares, issuer: ShareIssuer
+):
     """Issue a bearer link token only for a completed backup."""
-    token, expires_at = shares.issue(video_id, body.lifetime)
+    token, share_id, expires_at = shares.issue(video_id, body.lifetime, issuer)
     response.headers["Cache-Control"] = "no-store"
-    return ShareLink(token=token, expires_at=datetime.fromtimestamp(expires_at, UTC))
+    return ShareLink(
+        token=token, share_id=share_id, expires_at=datetime.fromtimestamp(expires_at, UTC)
+    )
+
+
+@share_admin_router.delete("/videos/{video_id}/shares/{share_id}", status_code=204)
+def revoke_share(video_id: VideoId, share_id: ShareId, shares: Shares, issuer: ShareIssuer):
+    """Revoke a link issued by this account, without changing the backup."""
+    shares.revoke(video_id, share_id, issuer)
 
 
 def share_error(status: int, message: str) -> HTMLResponse:

@@ -9,6 +9,7 @@ import { z } from "zod";
 export type UploadStatus = "init" | "complete";
 
 export interface Video {
+  sharingAvailable?: boolean; // detail API capability; missing means unavailable
   videoId: string; // PK（API の video_id）
   videoUrl: string;
   platform: string; // youtube | twitter | その他
@@ -33,6 +34,7 @@ const rawVideoSchema = z
     s3fullpath: z.string(),
     upload_status: z.union([z.literal("init"), z.literal("complete")]),
     request_timestamp: z.string().nullish(),
+    sharing_available: z.boolean().optional().catch(undefined),
   })
   .passthrough();
 
@@ -48,6 +50,7 @@ export function parseVideo(raw: unknown): Video | null {
   }
   const d = result.data;
   return {
+    ...(d.sharing_available === true ? { sharingAvailable: true } : {}),
     videoId: d.video_id,
     videoUrl: d.video_url,
     platform: d.platform,

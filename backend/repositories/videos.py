@@ -235,13 +235,12 @@ class VideoRepository:
                 return False
             raise
 
-    def playback_url(self, video: dict) -> str:
+    def playback_url(self, video: dict, *, expires_in: int = 3600, shared: bool = False) -> str:
         path = urlparse(video["s3fullpath"])
-        return self.s3.generate_presigned_url(
-            "get_object",
-            Params={"Bucket": path.netloc, "Key": path.path.lstrip("/")},
-            ExpiresIn=3600,
-        )
+        params = {"Bucket": path.netloc, "Key": path.path.lstrip("/")}
+        if shared:
+            params["ResponseCacheControl"] = "private, no-store"
+        return self.s3.generate_presigned_url("get_object", Params=params, ExpiresIn=expires_in)
 
     def has_object(self, video: dict) -> bool:
         # yt-dlp appends the real extension, so look for anything under the expected key.

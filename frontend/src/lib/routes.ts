@@ -4,6 +4,7 @@
  * （レイヤ逆流を避けるため leaf である lib に配置）。
  */
 export const ROUTES = {
+  sharedVideo: "/share",
   login: "/login",
   videos: "/videos",
   search: "/search",

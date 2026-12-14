@@ -2,6 +2,7 @@ import { Navigate, type RouteObject } from "react-router-dom";
 import { AppShell } from "@/components/AppShell";
 import { RequireAuth } from "@/components/RequireAuth";
 import { LoginPage } from "@/app/LoginPage";
+import { SharedVideoPage } from "@/app/SharedVideoPage";
 import { SearchPage } from "@/app/SearchPage";
 import { VideosPage } from "@/app/VideosPage";
 import { VideoPlaybackPage } from "@/app/VideoPlaybackPage";
@@ -12,6 +13,7 @@ import { ROUTES } from "@/lib/routes";
  * 保護ルートは RequireAuth → AppShell（Outlet）配下に構成する。
  */
 export const routes: RouteObject[] = [
+  { path: ROUTES.sharedVideo, element: <SharedVideoPage /> },
   { path: ROUTES.login, element: <LoginPage /> },
   {
     path: "/",

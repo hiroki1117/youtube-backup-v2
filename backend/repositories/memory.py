@@ -88,7 +88,7 @@ class MemoryVideos:
         current.update(upload_status="complete", s3fullpath=actual_path, backup_state="complete")
         return True
 
-    def playback_url(self, video):
+    def playback_url(self, video, *, expires_in=3600, shared=False):
         return "https://local-preview.invalid/" + video["video_id"]
 
     def has_object(self, video):

@@ -215,3 +215,37 @@ def test_legacy_retry_http_requires_explicit_matching_job(client, service):
     response = client.post(endpoint, params={"legacy_failed_job_id": job_id})
     assert response.status_code == 202
     assert response.json()["batch_job_id"] != job_id
+
+
+def test_lambda_share_issue_requires_gateway_claims_but_redemption_does_not(
+    service, monkeypatch, caplog
+):
+    monkeypatch.setenv("BACKEND_LOCAL_TOKEN", "local-auth-must-not-authorize-lambda")
+    monkeypatch.setenv("VIDEO_SHARE_SIGNING_KEY", "unit-test-" + "k" * 32)
+    service.register(URL)
+    service.videos.items["abcdefghijk"]["upload_status"] = "complete"
+
+    def post(path, body, claims=None):
+        event = gateway_event(path, claims)
+        event["routeKey"] = "POST " + path
+        event["requestContext"]["http"]["method"] = "POST"
+        event["headers"]["content-type"] = "application/json"
+        event["headers"]["authorization"] = "Bearer local-auth-must-not-authorize-lambda"
+        event["body"] = json.dumps(body)
+        return video_handler(event, None)
+
+    monkeypatch.setitem(video_handler.app.dependency_overrides, get_service, lambda: service)
+    path = "/videos/abcdefghijk/shares"
+    assert post(path, {})["statusCode"] == 401
+    result = post(path, {}, {"sub": "verified"})
+    assert result["statusCode"] == 201
+    token = json.loads(result["body"])["token"]
+    with caplog.at_level("INFO", logger="mangum.http"):
+        event = gateway_event(f"/share/{token}", None)
+        event["routeKey"] = "GET /share/{token}"
+        redeemed = video_handler(event, None)
+        assert redeemed["statusCode"] == 302
+        assert redeemed["headers"]["location"].startswith("https://")
+        assert token not in caplog.text
+        assert video_handler(gateway_event("/videos", None), None)["statusCode"] == 401
+        assert "GET /videos 401" in caplog.text

@@ -5,6 +5,7 @@ import { CommentBackupPanel } from "@/components/CommentBackupPanel";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { YoutubeCommentList } from "@/components/YoutubeCommentList";
 import { StatusView, type ViewState } from "@/components/StatusView";
+import { VideoSharePanel } from "@/components/VideoSharePanel";
 import { VideoDetail } from "@/components/VideoDetail";
 import { VideoTitleEditor } from "@/components/VideoTitleEditor";
 import { useCommentBackup } from "@/hooks/useCommentBackup";
@@ -234,6 +235,7 @@ export function VideoPlaybackPage() {
               {REMOVE_LABEL[state.video.uploadStatus]}
             </Button>
           </div>
+          <VideoSharePanel key={state.video.videoId} videoId={state.video.videoId} />
           <VideoDetail video={state.video} />
           {showComments ? (
             <CommentBackupPanel

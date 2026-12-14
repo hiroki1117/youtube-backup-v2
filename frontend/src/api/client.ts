@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { shareLinkSchema, type ShareLifetime, type ShareLink } from "./videoShare";
 import { parseVideo, type UploadStatus, type Video } from "@/types/video";
 import { parseCommentBackup, type CommentBackup } from "@/types/commentBackup";
 import { parseYoutubeCommentPage, type YoutubeCommentPage } from "@/types/youtubeComments";
@@ -67,6 +68,7 @@ export interface ApiClient {
   cancelBackup(videoId: string): Promise<ApiResult<null>>;
   /** 再生/ダウンロード用の署名付き URL（`GET /videos/{id}/playback_url`）。 */
   getPresignedUrl(videoId: string): Promise<ApiResult<string>>;
+  createVideoShare(videoId: string, lifetime: ShareLifetime): Promise<ApiResult<ShareLink>>;
   /** コメントバックアップの状態（`GET /videos/{id}/comments/backup`）。 */
   getCommentBackup(videoId: string): Promise<ApiResult<CommentBackup>>;
   /** コメントの取得を開始する（`POST /videos/{id}/comments/backup`）。取得済みなら最新化する。 */
@@ -111,6 +113,7 @@ const errorBodySchema = z.object({ detail: z.unknown() });
 
 // サーバーが返す `detail` コード → 利用者向けメッセージ（コードは画面に出さない）。
 const DETAIL_MESSAGES: Record<string, string> = {
+  video_sharing_unavailable: "現在、動画の共有を利用できません。",
   video_not_found: "動画が見つかりません。",
   invalid_url: "URL の形式が正しくありません。",
   invalid_youtube_id: "YouTube の動画 URL として認識できません。",
@@ -372,6 +375,18 @@ export class HttpApiClient implements ApiClient {
       return { kind: "transport", message: "unexpected response shape for GET playback_url" };
     }
     return { kind: "ok", data: parsed.data.url };
+  }
+
+  async createVideoShare(videoId: string, lifetime: ShareLifetime): Promise<ApiResult<ShareLink>> {
+    const response = await this.request(`/videos/${encodeURIComponent(videoId)}/shares`, {
+      method: "POST",
+      body: JSON.stringify({ lifetime }),
+    });
+    if (!response.ok) return response.failure;
+    const result = shareLinkSchema.safeParse(response.body);
+    return result.success
+      ? { kind: "ok", data: result.data }
+      : { kind: "transport", message: "共有リンクを発行できませんでした。" };
   }
 
   async getCommentBackup(videoId: string): Promise<ApiResult<CommentBackup>> {

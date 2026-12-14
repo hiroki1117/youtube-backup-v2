@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, userEvent, within } from "storybook/test";
 import { VideoPlaybackPage } from "@/app/VideoPlaybackPage";
 import { makeRawVideo } from "@/test/factories";
 import { withAppRoutes } from "@/test/storybook/decorators";
@@ -9,6 +10,7 @@ import {
   videoHandler,
   videoNotFoundHandler,
 } from "@/test/storybook/msw";
+import { issueShareHandler } from "@/test/storybook/videoShare";
 
 /**
  * 動画再生ページ（US-3 中核 / US-6 / US-11）。
@@ -95,5 +97,46 @@ export const NotPlayable: Story = {
 export const SourceError: Story = {
   parameters: {
     msw: { handlers: [presignedErrorHandler()] },
+  },
+};
+
+const shareHandlers = [
+  videoHandler(
+    makeRawVideo({
+      video_id: "v1",
+      platform: "other",
+      title: "サンプル動画",
+      video_url: "https://video.example.invalid/demo",
+    }),
+  ),
+  issueShareHandler,
+];
+
+export const ShareOptions: Story = {
+  name: "共有リンク：有効期間を選ぶ",
+  parameters: { msw: { handlers: shareHandlers } },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByText("動画を共有"));
+    const select = canvas.getByRole("combobox", { name: "有効期間" });
+    await expect(select).toHaveValue("5m");
+    await expect(
+      within(select)
+        .getAllByRole("option")
+        .map((item) => item.textContent),
+    ).toEqual(["5分", "1時間", "1日", "30日"]);
+  },
+};
+
+export const ShareIssued: Story = {
+  name: "共有リンク：発行済み",
+  parameters: { msw: { handlers: shareHandlers } },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByText("動画を共有"));
+    await userEvent.selectOptions(canvas.getByRole("combobox", { name: "有効期間" }), "30d");
+    await userEvent.click(canvas.getByRole("button", { name: "共有リンクを発行" }));
+    await expect(await canvas.findByText("共有リンクを発行しました。")).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "コピー" })).toBeVisible();
   },
 };

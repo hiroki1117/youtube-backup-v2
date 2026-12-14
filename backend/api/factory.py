@@ -5,17 +5,18 @@ from api.dependencies import require_auth
 from usecases.models import DomainError
 
 
-def build_app(*routers: APIRouter) -> FastAPI:
+def build_app(*routers: APIRouter, public_router: APIRouter | None = None) -> FastAPI:
     app = FastAPI(
         title="YouTube Backup API",
         version="0.1.0",
-        dependencies=[Depends(require_auth)],
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
     )
     for router in routers:
-        app.include_router(router)
+        app.include_router(router, dependencies=[Depends(require_auth)])
+    if public_router is not None:
+        app.include_router(public_router)
 
     @app.exception_handler(DomainError)
     async def domain_error(request: Request, error: DomainError):

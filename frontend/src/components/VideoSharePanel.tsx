@@ -1,8 +1,7 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import { apiClient } from "@/api/client";
-import { SHARE_LIFETIMES, type ShareLifetime } from "@/api/videoShare";
+import { SHARE_LIFETIMES, videoShareUrl, type ShareLifetime } from "@/api/videoShare";
 import { Button } from "@/components/ui/button";
-import { ROUTES } from "@/lib/routes";
 
 export function VideoSharePanel({ videoId }: { videoId: string }) {
   const selectId = useId();
@@ -23,10 +22,7 @@ export function VideoSharePanel({ videoId }: { videoId: string }) {
       setMessage(result.kind === "empty" ? "リンクを発行できませんでした。" : result.message);
       return;
     }
-    // A fragment is not sent to the hosting service or included in HTTP referrers.
-    const url = new URL(ROUTES.sharedVideo, window.location.origin);
-    url.hash = result.data.token;
-    setLink({ url: url.href, expiresAt: result.data.expires_at });
+    setLink({ url: videoShareUrl(result.data.token), expiresAt: result.data.expires_at });
     setMessage("共有リンクを発行しました。");
   }
 

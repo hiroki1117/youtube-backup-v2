@@ -28,7 +28,3 @@ export const issueShareHandler = http.post(
     );
   },
 );
-
-export const expiredShareHandler = http.post(`${TEST_API_BASE}/shared-playback`, () =>
-  HttpResponse.json({ detail: "share_unavailable" }, { status: 404 }),
-);

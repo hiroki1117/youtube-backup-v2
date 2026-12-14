@@ -1606,53 +1606,47 @@
         }
       }
     },
-    "/shared-playback": {
-      "post": {
+    "/share/{token}": {
+      "get": {
         "tags": [
           "video sharing"
         ],
         "summary": "Redeem Share",
-        "description": "Exchange a share token for playback of that single video. No account session is needed.",
-        "operationId": "redeem_share_shared_playback_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RedeemShare"
-              }
+        "description": "Open a shared video with a plain GET, without an account session.",
+        "operationId": "redeem_share_share__token__get",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
+          "302": {
+            "description": "Short-lived S3 playback URL",
+            "headers": {
+              "Location": {
                 "schema": {
-                  "$ref": "#/components/schemas/PlaybackUrl"
+                  "type": "string",
+                  "format": "uri"
                 }
               }
             }
           },
           "404": {
-            "description": "Not Found",
+            "description": "Invalid, expired, or unavailable share",
             "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
+              "text/html": {}
             }
           },
           "503": {
-            "description": "Service Unavailable",
+            "description": "Video sharing temporarily unavailable",
             "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
+              "text/html": {}
             }
           },
           "422": {
@@ -1821,22 +1815,6 @@
           "expires_in"
         ],
         "title": "PlaybackUrl"
-      },
-      "RedeemShare": {
-        "properties": {
-          "token": {
-            "type": "string",
-            "maxLength": 271,
-            "minLength": 1,
-            "title": "Token"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "token"
-        ],
-        "title": "RedeemShare"
       },
       "RegisterVideo": {
         "properties": {

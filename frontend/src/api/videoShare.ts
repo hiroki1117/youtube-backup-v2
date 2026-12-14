@@ -17,28 +17,7 @@ export const shareLinkSchema = z.object({
 });
 export type ShareLink = z.infer<typeof shareLinkSchema>;
 
-const playback = z.object({ url: z.url({ protocol: /^https$/ }) });
-
-export async function redeemVideoShare(
-  value: string,
-  signal?: AbortSignal,
-): Promise<{ kind: "ready"; url: string } | { kind: "unavailable" | "error" }> {
-  if (!token.test(value)) return { kind: "unavailable" };
-  try {
-    const response = await fetch(`${config.apiBaseUrl.replace(/\/+$/, "")}/shared-playback`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: value }),
-      credentials: "omit",
-      cache: "no-store",
-      referrerPolicy: "no-referrer",
-      signal,
-    });
-    if (response.status === 404) return { kind: "unavailable" };
-    if (!response.ok) return { kind: "error" };
-    const data = playback.safeParse(await response.json());
-    return data.success ? { kind: "ready", url: data.data.url } : { kind: "error" };
-  } catch {
-    return { kind: "error" };
-  }
+export function videoShareUrl(value: string): string {
+  const base = config.apiBaseUrl.replace(/\/+$/, "");
+  return new URL(`${base}/share/${encodeURIComponent(value)}`, window.location.origin).href;
 }

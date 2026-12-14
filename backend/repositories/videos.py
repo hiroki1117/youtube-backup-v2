@@ -240,6 +240,7 @@ class VideoRepository:
         params = {"Bucket": path.netloc, "Key": path.path.lstrip("/")}
         if shared:
             params["ResponseCacheControl"] = "private, no-store"
+            params["ResponseContentDisposition"] = "inline"
         return self.s3.generate_presigned_url("get_object", Params=params, ExpiresIn=expires_in)
 
     def has_object(self, video: dict) -> bool:

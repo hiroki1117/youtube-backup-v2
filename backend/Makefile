@@ -12,4 +12,4 @@ export:
 package:
 	$(PYTHON) build_lambda.py
 dev:
-	$(PYTHON) -m uvicorn api.local:create_app --factory --host 127.0.0.1 --port 8000
+	$(PYTHON) -m uvicorn api.local:create_app --factory --host 127.0.0.1 --port 8000 --no-access-log

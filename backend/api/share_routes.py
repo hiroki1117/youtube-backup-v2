@@ -1,4 +1,3 @@
-import os
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
@@ -6,6 +5,7 @@ from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.routes import Service, VideoId, errors
+from api.share_settings import video_share_signing_key
 from usecases.models import ErrorResponse, PlaybackUrl
 from usecases.shares import VideoShares
 
@@ -26,7 +26,7 @@ class RedeemShare(BaseModel):
 
 
 def get_video_shares(service: Service) -> VideoShares:
-    return VideoShares(service, os.environ.get("VIDEO_SHARE_SIGNING_KEY", ""))
+    return VideoShares(service, video_share_signing_key())
 
 
 Shares = Annotated[VideoShares, Depends(get_video_shares)]

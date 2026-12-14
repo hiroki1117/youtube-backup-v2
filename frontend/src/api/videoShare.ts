@@ -10,9 +10,9 @@ export const SHARE_LIFETIMES = [
 
 export type ShareLifetime = (typeof SHARE_LIFETIMES)[number]["value"];
 
-const token = /^[A-Za-z0-9_-]{1,128}\.[0-9]{1,12}\.[a-f0-9]{64}\.[a-f0-9]{64}$/;
 export const shareLinkSchema = z.object({
-  token: z.string().regex(token),
+  token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  share_id: z.string().regex(/^[a-f0-9]{64}$/),
   expires_at: z.iso.datetime(),
 });
 export type ShareLink = z.infer<typeof shareLinkSchema>;

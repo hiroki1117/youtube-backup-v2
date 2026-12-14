@@ -235,7 +235,9 @@ export function VideoPlaybackPage() {
               {REMOVE_LABEL[state.video.uploadStatus]}
             </Button>
           </div>
-          <VideoSharePanel key={state.video.videoId} videoId={state.video.videoId} />
+          {state.video.sharingAvailable && (
+            <VideoSharePanel key={state.video.videoId} videoId={state.video.videoId} />
+          )}
           <VideoDetail video={state.video} />
           {showComments ? (
             <CommentBackupPanel

@@ -1,8 +1,9 @@
 import { http, HttpResponse } from "msw";
 import { TEST_API_BASE } from "@/test/handlers";
 
-// 合成トークン。実際の署名ではなく、本番では一切利用できない。
-export const STORY_SHARE_TOKEN = `demo-video.1800000000.${"a".repeat(64)}.${"b".repeat(64)}`;
+// Storybook用の合成値。本番の共有レコードには対応しない。
+export const STORY_SHARE_TOKEN = "a".repeat(43);
+const STORY_SHARE_ID = "b".repeat(64);
 
 const lifetimeMs: Record<string, number> = {
   "5m": 5 * 60_000,
@@ -22,9 +23,15 @@ export const issueShareHandler = http.post(
     return HttpResponse.json(
       {
         token: STORY_SHARE_TOKEN,
+        share_id: STORY_SHARE_ID,
         expires_at: new Date(Date.UTC(2026, 11, 14, 13, 45) + duration).toISOString(),
       },
       { status: 201 },
     );
   },
+);
+
+export const revokeShareHandler = http.delete(
+  `${TEST_API_BASE}/videos/:videoId/shares/${STORY_SHARE_ID}`,
+  () => new HttpResponse(null, { status: 204 }),
 );

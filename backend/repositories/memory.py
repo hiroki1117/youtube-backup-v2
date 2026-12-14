@@ -246,3 +246,34 @@ class MemorySearchIndex:
     def replace_all(self, videos):
         self.items = {v["video_id"]: deepcopy(v) for v in videos}
         return len(self.items)
+
+
+class MemoryVideoShares:
+    """Local/test implementation of the shared repository contract."""
+
+    def __init__(self):
+        from threading import Lock
+
+        self.items = {}
+        self.lock = Lock()
+
+    def create(self, item: dict) -> bool:
+        with self.lock:
+            key = item["share_id"]
+            if key in self.items:
+                return False
+            self.items[key] = dict(item)
+            return True
+
+    def get(self, share_id: str) -> dict | None:
+        with self.lock:
+            item = self.items.get(share_id)
+            return dict(item) if item is not None else None
+
+    def revoke(self, share_id: str, video_id: str, issuer: str, now: int) -> bool:
+        with self.lock:
+            item = self.items.get(share_id)
+            if not item or item["video_id"] != video_id or item["issuer"] != issuer:
+                return False
+            item.setdefault("revoked_at", now)
+            return True

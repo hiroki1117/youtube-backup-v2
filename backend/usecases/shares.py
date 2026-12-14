@@ -1,15 +1,15 @@
 """Short-lived access to one immutable backup, without exposing the S3 key in the link."""
 
-import hmac
 import json
 import math
 import re
+import secrets
 from hashlib import sha256
 
 from usecases.models import DomainError, PlaybackUrl
 
 SHARE_LIFETIMES = {"5m": 300, "1h": 3600, "1d": 86400, "30d": 2592000}
-TOKEN = re.compile(r"([A-Za-z0-9_-]{1,128})\.([0-9]{1,12})\.([a-f0-9]{64})\.([a-f0-9]{64})")
+TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 
 
 def _backup_fingerprint(video: dict) -> str:
@@ -18,39 +18,55 @@ def _backup_fingerprint(video: dict) -> str:
 
 
 class VideoShares:
-    def __init__(self, backup, key: str):
+    def __init__(self, backup, store):
         self.backup = backup
-        self.key = key.encode()
+        self.store = store
 
-    def _signature(self, payload: str) -> str:
-        return hmac.digest(self.key, b"video-share/v1:" + payload.encode(), "sha256").hex()
-
-    def _require_key(self):
-        if len(self.key) < 32:
+    def _require_store(self):
+        if self.store is None:
             raise DomainError(503, "video_sharing_unavailable")
+        return self.store
 
-    def issue(self, video_id: str, lifetime: str) -> tuple[str, int]:
-        self._require_key()
+    def issue(self, video_id: str, lifetime: str, issuer: str) -> tuple[str, str, int]:
+        store = self._require_store()
         video = self.backup.video(video_id)
         if video["upload_status"] != "complete":
             raise DomainError(409, "backup_not_complete")
-        expires_at = math.floor(self.backup.clock()) + SHARE_LIFETIMES[lifetime]
-        payload = f"{video_id}.{expires_at}.{_backup_fingerprint(video)}"
-        return f"{payload}.{self._signature(payload)}", expires_at
+        now = math.floor(self.backup.clock())
+        expires_at = now + SHARE_LIFETIMES[lifetime]
+        for _ in range(3):
+            token = secrets.token_urlsafe(32)
+            share_id = sha256(token.encode("ascii")).hexdigest()
+            if store.create(
+                {
+                    "share_id": share_id,
+                    "video_id": video_id,
+                    "issuer": issuer,
+                    "issued_at": now,
+                    "expires_at": expires_at,
+                    "backup_fingerprint": _backup_fingerprint(video),
+                }
+            ):
+                return token, share_id, expires_at
+        raise DomainError(503, "video_sharing_unavailable")
+
+    def revoke(self, video_id: str, share_id: str, issuer: str) -> None:
+        if not self._require_store().revoke(
+            share_id, video_id, issuer, math.floor(self.backup.clock())
+        ):
+            raise DomainError(404, "share_unavailable")
 
     def playback(self, token: str) -> PlaybackUrl:
-        self._require_key()
-        match = TOKEN.fullmatch(token)
+        store = self._require_store()
         invalid = DomainError(404, "share_unavailable")
-        if match is None:
+        if TOKEN.fullmatch(token) is None:
             raise invalid
-        video_id, expires_at, fingerprint, signature = match.groups()
-        payload = token.rsplit(".", 1)[0]
-        if not hmac.compare_digest(signature, self._signature(payload)):
+        item = store.get(sha256(token.encode("ascii")).hexdigest())
+        if item is None or "revoked_at" in item or item["expires_at"] <= self.backup.clock():
             raise invalid
-        if int(expires_at) <= self.backup.clock():
-            raise invalid
-        # Look up the object only after authentication. A valid link cannot authorize a different
+        video_id, expires_at = item["video_id"], item["expires_at"]
+        fingerprint = item["backup_fingerprint"]
+        # Look up the object only after authorizing the share. A link cannot authorize a different
         # backup attempt, even after the original record has been deleted and recreated.
         try:
             video = self.backup.video(video_id)

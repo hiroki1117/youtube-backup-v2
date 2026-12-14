@@ -68,6 +68,7 @@ export interface ApiClient {
   cancelBackup(videoId: string): Promise<ApiResult<null>>;
   /** 再生/ダウンロード用の署名付き URL（`GET /videos/{id}/playback_url`）。 */
   getPresignedUrl(videoId: string): Promise<ApiResult<string>>;
+  revokeVideoShare(videoId: string, shareId: string): Promise<ApiResult<null>>;
   createVideoShare(videoId: string, lifetime: ShareLifetime): Promise<ApiResult<ShareLink>>;
   /** コメントバックアップの状態（`GET /videos/{id}/comments/backup`）。 */
   getCommentBackup(videoId: string): Promise<ApiResult<CommentBackup>>;
@@ -375,6 +376,14 @@ export class HttpApiClient implements ApiClient {
       return { kind: "transport", message: "unexpected response shape for GET playback_url" };
     }
     return { kind: "ok", data: parsed.data.url };
+  }
+
+  async revokeVideoShare(videoId: string, shareId: string): Promise<ApiResult<null>> {
+    const response = await this.request(
+      `/videos/${encodeURIComponent(videoId)}/shares/${encodeURIComponent(shareId)}`,
+      { method: "DELETE" },
+    );
+    return response.ok ? { kind: "ok", data: null } : response.failure;
   }
 
   async createVideoShare(videoId: string, lifetime: ShareLifetime): Promise<ApiResult<ShareLink>> {

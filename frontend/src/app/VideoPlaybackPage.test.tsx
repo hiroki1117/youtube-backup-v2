@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Toaster } from "@/components/Toaster";
 import { VideoPlaybackPage } from "@/app/VideoPlaybackPage";
 import { server } from "@/test/server";
@@ -49,6 +49,53 @@ describe("VideoPlaybackPage（U6 / US6.2・FR7・A3・C4）", () => {
     expect(player).toHaveAttribute("controls");
     expect(player).toHaveAttribute("playsinline");
     expect(screen.getByTestId("playback-download-button")).toBeInTheDocument();
+  });
+
+  it.each([undefined, false])(
+    "共有未確認・無効でも再生とダウンロードを維持 (%s)",
+    async (enabled) => {
+      const issue = vi.fn(() => HttpResponse.error());
+      server.use(
+        http.get(`${TEST_API_BASE}/videos/:videoId`, () =>
+          HttpResponse.json(makeRawVideo({ sharing_available: enabled })),
+        ),
+        http.post(`${TEST_API_BASE}/videos/:videoId/shares`, issue),
+      );
+      renderPage();
+      expect(await screen.findByTestId("video-player")).toBeInTheDocument();
+      expect(screen.getByTestId("playback-download-button")).toBeInTheDocument();
+      expect(screen.queryByText("動画を共有")).not.toBeInTheDocument();
+      expect(issue).not.toHaveBeenCalled();
+    },
+  );
+
+  it("共有有効のときだけ再生ページから認証付きPOSTでリンクを発行する", async () => {
+    const user = userEvent.setup();
+    const issue = vi.fn(({ request }: { request: Request }) => {
+      expect(request.headers.get("authorization")).toMatch(/^Bearer /);
+      return HttpResponse.json(
+        {
+          token: "a".repeat(43),
+          share_id: "b".repeat(64),
+          expires_at: "2026-12-28T12:01:00Z",
+        },
+        { status: 201 },
+      );
+    });
+    server.use(
+      http.get(`${TEST_API_BASE}/videos/:videoId`, () =>
+        HttpResponse.json(makeRawVideo({ sharing_available: true })),
+      ),
+      http.post(`${TEST_API_BASE}/videos/v1/shares`, issue),
+    );
+    renderPage();
+    await user.click(await screen.findByText("動画を共有"));
+    expect(issue).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "共有リンクを発行" }));
+    expect(await screen.findByRole("textbox", { name: "共有リンク" })).toHaveValue(
+      `${TEST_API_BASE}/share/${"a".repeat(43)}`,
+    );
+    expect(issue).toHaveBeenCalledTimes(1);
   });
 
   it("署名 URL 取得失敗は error フォールバック + 再試行を表示する（OQ2 / error-path）", async () => {

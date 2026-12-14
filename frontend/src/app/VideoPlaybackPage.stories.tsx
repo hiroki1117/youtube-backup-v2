@@ -10,7 +10,7 @@ import {
   videoHandler,
   videoNotFoundHandler,
 } from "@/test/storybook/msw";
-import { issueShareHandler } from "@/test/storybook/videoShare";
+import { issueShareHandler, revokeShareHandler } from "@/test/storybook/videoShare";
 
 /**
  * 動画再生ページ（US-3 中核 / US-6 / US-11）。
@@ -106,10 +106,12 @@ const shareHandlers = [
       video_id: "v1",
       platform: "other",
       title: "サンプル動画",
+      sharing_available: true,
       video_url: "https://video.example.invalid/demo",
     }),
   ),
   issueShareHandler,
+  revokeShareHandler,
 ];
 
 export const ShareOptions: Story = {

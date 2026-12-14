@@ -6,7 +6,9 @@ import { Button } from "@/components/ui/button";
 export function VideoSharePanel({ videoId }: { videoId: string }) {
   const selectId = useId();
   const [lifetime, setLifetime] = useState<ShareLifetime>("5m");
-  const [link, setLink] = useState<{ url: string; expiresAt: string } | null>(null);
+  const [link, setLink] = useState<{ url: string; expiresAt: string; shareId: string } | null>(
+    null,
+  );
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const input = useRef<HTMLInputElement>(null);
@@ -14,16 +16,32 @@ export function VideoSharePanel({ videoId }: { videoId: string }) {
   async function issue(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    setLink(null);
     setMessage("");
     const result = await apiClient.createVideoShare(videoId, lifetime);
     setBusy(false);
     if (result.kind !== "ok") {
-      setMessage(result.kind === "empty" ? "リンクを発行できませんでした。" : result.message);
+      setMessage("共有リンクを発行できませんでした。時間をおいて再度お試しください。");
       return;
     }
-    setLink({ url: videoShareUrl(result.data.token), expiresAt: result.data.expires_at });
+    setLink({
+      url: videoShareUrl(result.data.token),
+      expiresAt: result.data.expires_at,
+      shareId: result.data.share_id,
+    });
     setMessage("共有リンクを発行しました。");
+  }
+
+  async function revoke() {
+    if (!link || busy) return;
+    setBusy(true);
+    const result = await apiClient.revokeVideoShare(videoId, link.shareId);
+    setBusy(false);
+    if (result.kind !== "ok") {
+      setMessage("リンクを無効にできませんでした。時間をおいて再度お試しください。");
+      return;
+    }
+    setLink(null);
+    setMessage("共有リンクを無効にしました。");
   }
 
   async function copy() {
@@ -63,7 +81,7 @@ export function VideoSharePanel({ videoId }: { videoId: string }) {
           ))}
         </select>
         <Button type="submit" variant="outline" disabled={busy}>
-          {busy ? "発行中…" : "共有リンクを発行"}
+          共有リンクを発行
         </Button>
       </form>
       {link && (
@@ -84,6 +102,9 @@ export function VideoSharePanel({ videoId }: { videoId: string }) {
             />
             <Button type="button" variant="outline" onClick={() => void copy()}>
               コピー
+            </Button>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => void revoke()}>
+              このリンクを無効にする
             </Button>
           </div>
         </div>

@@ -1,4 +1,5 @@
 from datetime import datetime
+from hashlib import sha256
 from unittest.mock import Mock
 
 import pytest
@@ -6,6 +7,8 @@ from fastapi.testclient import TestClient
 
 from api.app import create_app
 from api.dependencies import get_service
+from api.share_settings import get_share_repository
+from repositories.memory import MemoryVideoShares
 from repositories.videos import VideoRepository
 from usecases.shares import SHARE_LIFETIMES
 
@@ -21,12 +24,14 @@ def open_share(viewer, token):
 
 @pytest.fixture
 def apps(service, monkeypatch):
-    monkeypatch.setenv("VIDEO_SHARE_SIGNING_KEY", "test-key-only-" + "x" * 32)
+    monkeypatch.setenv("VIDEO_SHARE_TABLE_NAME", "TestShares")
     monkeypatch.setenv("BACKEND_LOCAL_TOKEN", "local-auth")
     service.register(URL)
     service.videos.items["abcdefghijk"]["upload_status"] = "complete"
     app = create_app()
     app.dependency_overrides[get_service] = lambda: service
+    store = MemoryVideoShares()
+    app.dependency_overrides[get_share_repository] = lambda: store
     with (
         TestClient(app, headers={"Authorization": "Bearer local-auth"}) as owner,
         TestClient(app) as viewer,
@@ -79,7 +84,9 @@ def test_reject_bad_expiry_and_incomplete_or_unconfigured_video(apps, service, m
     assert owner.post("/videos/not_here/shares", json={}).status_code == 404
     service.videos.items["abcdefghijk"]["upload_status"] = "init"
     assert owner.post(ISSUE, json={}).status_code == 409
-    monkeypatch.delenv("VIDEO_SHARE_SIGNING_KEY")
+    monkeypatch.delenv("VIDEO_SHARE_TABLE_NAME")
+    owner.app.dependency_overrides[get_share_repository] = lambda: None
+    assert owner.get(VIDEO).json()["sharing_available"] is False
     assert owner.post(ISSUE, json={}).status_code == 503
     assert open_share(viewer, "bad").status_code == 503
 
@@ -87,17 +94,44 @@ def test_reject_bad_expiry_and_incomplete_or_unconfigured_video(apps, service, m
 def test_tampering_does_not_look_up_video(apps, service, monkeypatch):
     owner, viewer = apps
     token = owner.post(ISSUE, json={}).json()["token"]
-    id_, expires, fingerprint, signature = token.split(".")
-    get = Mock(side_effect=AssertionError("invalid token reached repository"))
+    get = Mock(side_effect=AssertionError("invalid token reached video repository"))
     monkeypatch.setattr(service.videos, "get", get)
-    for bad in [
-        "garbage",
-        f"another.{expires}.{fingerprint}.{signature}",
-        f"{id_}.{int(expires) + 86400}.{fingerprint}.{signature}",
-        f"{id_}.{expires}.{'0' * 64}.{signature}",
-    ]:
+    for bad in ["garbage", ("b" if token[0] == "a" else "a") + token[1:], "z" * 43]:
         assert open_share(viewer, bad).status_code == 404
     get.assert_not_called()
+
+
+def test_opaque_hash_and_per_link_revoke(apps, service):
+    owner, viewer = apps
+    assert owner.get(VIDEO).json()["sharing_available"] is True
+    assert owner.patch(VIDEO, json={"title": "changed"}).json()["sharing_available"] is True
+    one, two = [owner.post(ISSUE, json={}).json() for _ in range(2)]
+    assert one["token"] != two["token"]
+    assert one["share_id"] == sha256(one["token"].encode()).hexdigest()
+    store = owner.app.dependency_overrides[get_share_repository]()
+    assert one["token"] not in repr(store.items)
+    delete_url = f"{ISSUE}/{one['share_id']}"
+    assert viewer.delete(delete_url).status_code == 401
+    assert owner.delete(f"/videos/other/shares/{one['share_id']}").status_code == 404
+    assert owner.delete(delete_url).status_code == 204
+    assert owner.delete(delete_url).status_code == 204
+    assert open_share(viewer, one["token"]).status_code == 404
+    assert open_share(viewer, two["token"]).status_code == 302
+    assert service.video("abcdefghijk")["upload_status"] == "complete"
+
+
+def test_store_failure_cannot_redeem_or_issue(apps):
+    owner, viewer = apps
+    store = Mock()
+    store.get.side_effect = RuntimeError("upstream unavailable")
+    store.create.side_effect = RuntimeError("upstream unavailable")
+    owner.app.dependency_overrides[get_share_repository] = lambda: store
+    assert open_share(viewer, "a" * 43).status_code == 503
+    with TestClient(owner.app, raise_server_exceptions=False) as client:
+        assert (
+            client.post(ISSUE, json={}, headers={"Authorization": "Bearer local-auth"}).status_code
+            == 503
+        )
 
 
 def test_deleted_or_replaced_backup_never_redeems_old_link(apps, service):

@@ -19,6 +19,10 @@ class Video(BaseModel):
     request_timestamp: str | None = None
 
 
+class VideoDetail(Video):
+    sharing_available: bool
+
+
 class RegisterVideo(BaseModel):
     model_config = ConfigDict(extra="forbid")
     url: str
